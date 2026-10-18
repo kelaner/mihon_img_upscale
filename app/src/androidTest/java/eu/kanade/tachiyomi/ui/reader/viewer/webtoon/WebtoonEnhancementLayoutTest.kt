@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.ui.reader.viewer.webtoon
 
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -39,6 +40,10 @@ class WebtoonEnhancementLayoutTest {
     @Test
     fun enhancedPagesKeepTheirAspectHeightAndMeetWithoutBackgroundBands() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val activity = instrumentation.startActivitySync(
+            Intent(instrumentation.targetContext, eu.kanade.tachiyomi.ui.main.MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
         val preferences = Injekt.get<ReaderPreferences>()
         val enabled = preferences.realCuganEnabled().get()
         val showStatus = preferences.realCuganShowStatus().get()
@@ -66,6 +71,7 @@ class WebtoonEnhancementLayoutTest {
                             orientation = LinearLayout.VERTICAL
                             setBackgroundColor(Color.GREEN)
                         }
+                        activity.setContentView(container)
                         colors.forEach { color ->
                             val page = TestPage(context).apply {
                                 // Invalid IDs deliberately prevent model inference. Decoding and
@@ -113,6 +119,7 @@ class WebtoonEnhancementLayoutTest {
         } finally {
             preferences.realCuganEnabled().set(enabled)
             preferences.realCuganShowStatus().set(showStatus)
+            instrumentation.runOnMainSync { activity.finish() }
         }
     }
 
