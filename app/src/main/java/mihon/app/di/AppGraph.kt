@@ -21,6 +21,7 @@ import eu.kanade.tachiyomi.data.backup.restore.BackupRestoreWorker
 import eu.kanade.tachiyomi.data.cache.ChapterCache
 import eu.kanade.tachiyomi.data.cache.CoverCache
 import eu.kanade.tachiyomi.data.download.DownloadCache
+import eu.kanade.tachiyomi.data.download.DownloadCleanupService
 import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.data.download.DownloadWorker
 import eu.kanade.tachiyomi.data.library.LibraryUpdateWorker
@@ -98,6 +99,7 @@ interface AppGraph : ViewModelGraph {
 
     val cloudSyncService: eu.kanade.tachiyomi.data.download.CloudSyncService
     val downloadManager: DownloadManager
+    val downloadCleanupService: DownloadCleanupService
 
     val updateChecker: AppUpdateChecker
 

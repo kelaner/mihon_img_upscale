@@ -164,10 +164,10 @@ android {
     namespace = "eu.kanade.tachiyomi"
 
     defaultConfig {
-        applicationId = "app.mihon"
+        applicationId = "app.mihonk"
 
-        versionCode = 42
-        versionName = "1.3.14.1"
+        versionCode = 43
+        versionName = "1.3.14.2"
         buildConfigField("int", "UPSTREAM_VERSION_CODE", "38")
 
         buildConfigField("boolean", "TELEMETRY_INCLUDED", "${Config.includeTelemetry}")

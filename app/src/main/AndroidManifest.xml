@@ -210,7 +210,7 @@
                 <category android:name="android.intent.category.BROWSABLE" />
 
                 <!-- Comick requires native reverse-domain schemes  -->
-                <data android:scheme="app.mihon" />
+                <data android:scheme="app.mihonk" />
                 <data android:host="comick-auth" />
             </intent-filter>
         </activity>
