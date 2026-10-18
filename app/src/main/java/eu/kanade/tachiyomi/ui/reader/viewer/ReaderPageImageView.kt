@@ -117,6 +117,16 @@ open class ReaderPageImageView @JvmOverloads constructor(
         setWillNotDraw(false)
     }
 
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        val strips = pageView as? WebtoonStripImageView ?: return
+        // Status labels are overlays and must not introduce gaps between short webtoon pages.
+        setMeasuredDimension(
+            measuredWidth,
+            resolveSize(strips.measuredHeight + paddingTop + paddingBottom, heightMeasureSpec),
+        )
+    }
+
     internal var bookPageTurn: BookPageTurn? = null
         set(value) {
             field = value
@@ -392,8 +402,13 @@ open class ReaderPageImageView @JvmOverloads constructor(
                     original.close()
                     return@withUIContext
                 }
-                prepareNonAnimatedImageView()
-                setNonAnimatedImage(original, displayConfig, originalStreamFn, allowEnhancement = retryEnhancement)
+                if (isWebtoon) {
+                    prepareStripImageView()
+                    setStripImage(original, displayConfig, allowEnhancement = retryEnhancement)
+                } else {
+                    prepareNonAnimatedImageView()
+                    setNonAnimatedImage(original, displayConfig, originalStreamFn, allowEnhancement = retryEnhancement)
+                }
                 if (!retryEnhancement) updateStatus(context.stringResource(MR.strings.reader_status_raw))
             }
         }
@@ -649,6 +664,22 @@ open class ReaderPageImageView @JvmOverloads constructor(
         val uriString = file.toURI().toString()
         currentCachedFile = file
         updateStatus(context.stringResource(MR.strings.reader_status_processed))
+
+        val stripView = pageView as? WebtoonStripImageView
+        if (stripView != null) {
+            // A MATCH_PARENT ImageView can size this WRAP_CONTENT page to the enhanced
+            // bitmap's intrinsic height and leave letterboxing around FIT_CENTER content.
+            // Keep both the original and enhanced source in the width-scaled strip layout.
+            val displayConfig = config
+            if (displayConfig == null) {
+                transformedSource.close()
+                return
+            }
+            setStripImage(transformedSource, displayConfig, allowEnhancement = false)
+            currentLoadedUri = uriString
+            isVisible = true
+            return
+        }
 
         val activeView = pageView as? SubsamplingScaleImageView
         if (activeView != null) {
@@ -1187,7 +1218,7 @@ open class ReaderPageImageView @JvmOverloads constructor(
         }
     }
 
-    private fun SubsamplingScaleImageView.processImageHelper(
+    private fun processImageHelper(
         streamFn: (() -> java.io.InputStream)? = null,
         originalData: Any? = null,
     ) {
@@ -1236,11 +1267,7 @@ open class ReaderPageImageView @JvmOverloads constructor(
             } else {
                 val source = ImageEnhancementCache.readCachedImage(cachedFile)
                 if (source != null) {
-                    currentCachedFile = cachedFile
-                    setImageWithCurrentCrop(ImageSource.inputStream(source.inputStream()))
-                    currentLoadedUri = cachedFile.toURI().toString()
-                    isVisible = true
-                    updateStatus(context.stringResource(MR.strings.reader_status_processed))
+                    setProcessedSource(cachedFile, transformedSource = source)
                 } else {
                     viewScope.launchIO {
                         healInvalidEnhancedCache(
@@ -1435,10 +1462,13 @@ open class ReaderPageImageView @JvmOverloads constructor(
         addView(pageView, MATCH_PARENT, WRAP_CONTENT)
     }
 
-    private fun setStripImage(data: BufferedSource, config: Config) {
+    private fun setStripImage(data: BufferedSource, config: Config, allowEnhancement: Boolean = true) {
         val view = pageView as? WebtoonStripImageView ?: return
         view.onReload = { requestStrips(view, data, config, isReload = true) }
         requestStrips(view, data, config, isReload = false)
+        if (allowEnhancement) {
+            processImageHelper(streamFn = originalStreamFn)
+        }
     }
 
     private fun requestStrips(view: WebtoonStripImageView, data: BufferedSource, config: Config, isReload: Boolean) {

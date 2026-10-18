@@ -74,6 +74,36 @@ class GetApplicationReleaseTest {
     }
 
     @Test
+    fun `Release versions compare all components in order and pad missing components with zero`() = runTest {
+        val cases = listOf(
+            Triple("1.3.14", "v1.3.14.1", true),
+            Triple("1.3.14.1", "v1.3.14", false),
+            Triple("1.3.14.1", "v1.3.14.1", false),
+            Triple("1.3.14", "v1.3.14.0", false),
+            Triple("1.3.14.1", "v1.3.15", true),
+            Triple("1.3.14.1", "v1.2.99.9", false),
+        )
+        for ((currentVersion, latestVersion, hasUpdate) in cases) {
+            coEvery { releaseService.latest(any()) } returns Release(
+                latestVersion,
+                "info",
+                "http://example.com/release_link",
+                "http://example.com/release_link.apk",
+            )
+            val result = getApplicationRelease.await(
+                GetApplicationRelease.Arguments(
+                    isFoss = false,
+                    isNightly = false,
+                    commitCount = 0,
+                    versionName = currentVersion,
+                    repository = "test",
+                ),
+            )
+            (result is GetApplicationRelease.Result.NewUpdate) shouldBe hasUpdate
+        }
+    }
+
+    @Test
     fun `When has no update expect no new update`() = runTest {
         val release = Release(
             "v1.0.0",

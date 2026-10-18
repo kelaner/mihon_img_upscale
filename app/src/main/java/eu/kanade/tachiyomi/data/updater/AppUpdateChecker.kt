@@ -38,9 +38,9 @@ class AppUpdateChecker(
 
 val GITHUB_REPO: String by lazy {
     if (isNightlyBuildType) {
-        "HaoweiLi97/mihon_img_upscale"
+        "kelaner/mihon_img_upscale"
     } else {
-        "HaoweiLi97/mihon_img_upscale"
+        "kelaner/mihon_img_upscale"
     }
 }
 
