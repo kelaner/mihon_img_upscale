@@ -6,6 +6,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Build
+import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -18,6 +19,7 @@ import okio.Buffer
 import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.locks.ReentrantReadWriteLock
 import kotlin.concurrent.read
@@ -45,8 +47,8 @@ object ImageEnhancementCache {
     private val cacheLock = ReentrantReadWriteLock()
     private var lastTrimTime = 0L
     private val cacheGeneration = AtomicInteger(0)
-    private val pendingSaveKeys = ConcurrentHashMap<String, Int>()
-    private val saveQueue = Channel<SaveRequest>(capacity = 1)
+    private val pendingSaveKeys = ConcurrentHashMap<CacheKey, SaveRequest>()
+    private val saveQueue = Channel<SaveRequest>(capacity = 1, onUndeliveredElement = ::releaseSaveRequest)
     private val saveScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     data class CacheKey(
@@ -100,14 +102,15 @@ object ImageEnhancementCache {
         val bitmap: Bitmap,
         val pageVariant: String,
         val generation: Int,
-        val key: String,
-    )
+    ) {
+        val released = AtomicBoolean(false)
+    }
 
     init {
         saveScope.launch {
             for (request in saveQueue) {
                 try {
-                    if (request.generation == cacheGeneration.get()) {
+                    if (isCurrentSave(request)) {
                         val file = writeToCache(request)
                         if (file != null) {
                             _events.tryEmit(CacheEvent.Saved(request.cacheKey))
@@ -122,9 +125,10 @@ object ImageEnhancementCache {
                             )
                         }
                     }
+                } catch (e: Exception) {
+                    android.util.Log.e("ImageEnhancementCache", "Cache writer failed for page ${request.pageIndex}", e)
                 } finally {
-                    pendingSaveKeys.remove(request.key, request.generation)
-                    if (!request.bitmap.isRecycled) request.bitmap.recycle()
+                    releaseSaveRequest(request)
                 }
             }
         }
@@ -317,45 +321,70 @@ object ImageEnhancementCache {
         bitmap: Bitmap,
         pageVariant: String = "",
     ): Boolean {
-        if (cacheDir == null || !isDisplayable(bitmap)) {
+        if (!isDisplayable(bitmap)) {
             if (!bitmap.isRecycled) bitmap.recycle()
             return false
         }
-        val key = pendingSaveKey(mangaId, chapterId, pageIndex, pageVariant)
-        val generation = cacheGeneration.get()
-        if (pendingSaveKeys.putIfAbsent(key, generation) != null) {
+        val request = cacheLock.read {
+            if (cacheDir == null) {
+                null
+            } else {
+                SaveRequest(
+                    mangaId = mangaId,
+                    chapterId = chapterId,
+                    pageIndex = pageIndex,
+                    configHash = configHash,
+                    bitmap = bitmap,
+                    pageVariant = pageVariant,
+                    generation = cacheGeneration.get(),
+                ).takeIf { pendingSaveKeys.putIfAbsent(it.cacheKey, it) == null }
+            }
+        }
+        if (request == null) {
             if (!bitmap.isRecycled) bitmap.recycle()
             return false
         }
 
-        val request = SaveRequest(
-            mangaId = mangaId,
-            chapterId = chapterId,
-            pageIndex = pageIndex,
-            configHash = configHash,
-            bitmap = bitmap,
-            pageVariant = pageVariant,
-            generation = generation,
-            key = key,
-        )
+        // The writer and channel undelivered handler both release by request identity.
         try {
             saveQueue.send(request)
-            return true
         } catch (t: Throwable) {
-            pendingSaveKeys.remove(key, generation)
-            if (!bitmap.isRecycled) bitmap.recycle()
+            releaseSaveRequest(request)
             throw t
+        }
+        return true
+    }
+
+    fun isSavePending(
+        mangaId: Long,
+        chapterId: Long,
+        pageIndex: Int,
+        pageVariant: String = "",
+        configHash: String? = null,
+    ): Boolean {
+        return if (configHash != null) {
+            pendingSaveKeys.containsKey(cacheKey(mangaId, chapterId, pageIndex, configHash, pageVariant))
+        } else {
+            pendingSaveKeys.keys.any {
+                it.mangaId == mangaId && it.chapterId == chapterId && it.pageIndex == pageIndex &&
+                    it.pageVariant == pageVariant
+            }
         }
     }
 
-    fun isSavePending(mangaId: Long, chapterId: Long, pageIndex: Int, pageVariant: String = ""): Boolean {
-        return pendingSaveKeys.containsKey(pendingSaveKey(mangaId, chapterId, pageIndex, pageVariant))
+    private fun isCurrentSave(request: SaveRequest): Boolean =
+        request.generation == cacheGeneration.get() && pendingSaveKeys[request.cacheKey] === request
+
+    private fun releaseSaveRequest(request: SaveRequest) {
+        if (!request.released.compareAndSet(false, true)) return
+        pendingSaveKeys.remove(request.cacheKey, request)
+        if (!request.bitmap.isRecycled) request.bitmap.recycle()
     }
 
     private fun writeToCache(request: SaveRequest): File? {
         return cacheLock.read {
             // clear() may have run after this request was dequeued.
-            if (request.generation != cacheGeneration.get() || cacheDir == null) {
+            if (!isCurrentSave(request) || cacheDir == null) {
                 return@read null
             }
             val bitmap = request.bitmap
@@ -503,9 +532,10 @@ object ImageEnhancementCache {
         init(context)
         cacheLock.write {
             cacheGeneration.incrementAndGet()
-            pendingSaveKeys.clear()
+            val staleRequests = pendingSaveKeys.values.toList()
             cacheDir?.deleteRecursively()
             cacheDir?.mkdirs()
+            staleRequests.forEach(::releaseSaveRequest)
         }
         _events.tryEmit(CacheEvent.Cleared)
     }
@@ -520,10 +550,6 @@ object ImageEnhancementCache {
         configHash: String,
         pageVariant: String,
     ) = CacheKey(mangaId, chapterId, pageIndex, configHash, pageVariant)
-
-    private fun pendingSaveKey(mangaId: Long, chapterId: Long, pageIndex: Int, pageVariant: String): String {
-        return "${mangaId}_${chapterId}_${pageIndex}_$pageVariant"
-    }
 
     private fun getFilename(pageIndex: Int, configHash: String, pageVariant: String = ""): String {
         return buildString {
@@ -541,6 +567,25 @@ object ImageEnhancementCache {
     /**
      * Generate a unique hash string based on current settings
      */
+    fun getConfigHash(preferences: ReaderPreferences): String = getConfigHash(
+        noise = preferences.realCuganNoiseLevel().get(),
+        scale = preferences.realCuganScale().get(),
+        model = preferences.realCuganModel().get(),
+        realEsrganStyle = preferences.realEsrganStyle().get(),
+        maxWidth = preferences.realCuganMaxSizeWidth().get(),
+        maxHeight = preferences.realCuganMaxSizeHeight().get(),
+        skipMaxWidth = preferences.realCuganSkipMaxSizeWidth().get(),
+        skipMaxHeight = preferences.realCuganSkipMaxSizeHeight().get(),
+        tileSize = preferences.realCuganTileSize().get(),
+        precision = preferences.realCuganPrecision().get(),
+        fp16Arithmetic = preferences.realCuganFp16Arithmetic().get(),
+        processingBackend = preferences.realCuganProcessingBackend().get(),
+        inkFilter = preferences.inkFilter().get(),
+        inkBleeding = preferences.inkBleedingIntensity().get(),
+        inkBump = preferences.inkBumpIntensity().get(),
+        inkOriginal = preferences.inkOriginalIntensity().get(),
+    )
+
     fun getConfigHash(
         noise: Int,
         scale: Int,
@@ -554,6 +599,10 @@ object ImageEnhancementCache {
         precision: Int = 0,
         fp16Arithmetic: Boolean = false,
         processingBackend: Int = Waifu2x.PROCESSING_BACKEND_VULKAN,
+        inkFilter: Boolean = false,
+        inkBleeding: Int = 0,
+        inkBump: Int = 0,
+        inkOriginal: Int = 0,
     ): String {
         val effectiveScale = getEffectiveScale(model, scale, realEsrganStyle)
         val resolvedBackend = Waifu2x.resolveProcessingBackend(processingBackend, model, effectiveScale)
@@ -581,7 +630,8 @@ object ImageEnhancementCache {
             }
         }
         return "${noise}x${effectiveScale}_m${model}_rs${realEsrganStyle}_w${maxWidth}_h${maxHeight}_sw${skipMaxWidth}_sh${skipMaxHeight}_t${tileSize}_p${resolvedPrecision}_fa${if (fp16Arithmetic) 1 else 0}_b${resolvedBackend}${modelRevision}_dv$ENHANCEMENT_INPUT_DECODE_REVISION" +
-            "_nv$MONOCHROME_INPUT_NORMALIZATION_REVISION"
+            "_nv$MONOCHROME_INPUT_NORMALIZATION_REVISION" +
+            if (inkFilter) "_ink${inkBleeding}_${inkBump}_$inkOriginal" else "_ink0"
     }
 
     fun getEffectiveScale(model: Int, scale: Int, realEsrganStyle: Int = Waifu2x.REAL_ESRGAN_STYLE_ANIME): Int {

@@ -178,18 +178,5 @@ class WebtoonEnhancementLayoutTest {
         }
     }
 
-    private fun configHash(preferences: ReaderPreferences): String = ImageEnhancementCache.getConfigHash(
-        noise = preferences.realCuganNoiseLevel().get(),
-        scale = preferences.realCuganScale().get(),
-        model = preferences.realCuganModel().get(),
-        realEsrganStyle = preferences.realEsrganStyle().get(),
-        maxWidth = preferences.realCuganMaxSizeWidth().get(),
-        maxHeight = preferences.realCuganMaxSizeHeight().get(),
-        skipMaxWidth = preferences.realCuganSkipMaxSizeWidth().get(),
-        skipMaxHeight = preferences.realCuganSkipMaxSizeHeight().get(),
-        tileSize = preferences.realCuganTileSize().get().coerceAtLeast(32),
-        precision = preferences.realCuganPrecision().get(),
-        fp16Arithmetic = preferences.realCuganFp16Arithmetic().get(),
-        processingBackend = preferences.realCuganProcessingBackend().get(),
-    )
+    private fun configHash(preferences: ReaderPreferences): String = ImageEnhancementCache.getConfigHash(preferences)
 }

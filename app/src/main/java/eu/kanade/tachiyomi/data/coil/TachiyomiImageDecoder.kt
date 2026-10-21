@@ -48,8 +48,8 @@ class TachiyomiImageDecoder(private val resources: ImageSource, private val opti
         }
 
         return resources.source().use { source ->
+            var bitmap: Bitmap? = null
             try {
-                var bitmap: Bitmap? = null
                 var sampleSize = 1
                 // Enhancement must see the source resolution. Sampling to the reader's
                 // display size first permanently discards detail before the model runs.
@@ -69,7 +69,9 @@ class TachiyomiImageDecoder(private val resources: ImageSource, private val opti
                         null
                     }
 
-                    if (nativeDecoder == null || nativeDecoder.width <= 0 || nativeDecoder.height <= 0) {
+                    if (nativeDecoder == null) return@withPermit null
+                    if (nativeDecoder.width <= 0 || nativeDecoder.height <= 0) {
+                        nativeDecoder.recycle()
                         return@withPermit null
                     }
 
@@ -91,6 +93,11 @@ class TachiyomiImageDecoder(private val resources: ImageSource, private val opti
                             )
                         }
                         nativeDecoder.decode(sampleSize = sampleSize)
+                    } catch (e: Exception) {
+                        logcat(LogPriority.WARN, e) {
+                            "TachiyomiImageDecoder: Native decode failed, trying BitmapFactory"
+                        }
+                        null
                     } finally {
                         nativeDecoder.recycle()
                     }
@@ -163,20 +170,7 @@ class TachiyomiImageDecoder(private val resources: ImageSource, private val opti
                             val context = Injekt.get<android.app.Application>()
                             ImageEnhancementCache.init(context)
 
-                            val configHash = ImageEnhancementCache.getConfigHash(
-                                noise = preferences.realCuganNoiseLevel().get(),
-                                scale = preferences.realCuganScale().get(),
-                                model = preferences.realCuganModel().get(),
-                                realEsrganStyle = preferences.realEsrganStyle().get(),
-                                maxWidth = preferences.realCuganMaxSizeWidth().get(),
-                                maxHeight = preferences.realCuganMaxSizeHeight().get(),
-                                skipMaxWidth = preferences.realCuganSkipMaxSizeWidth().get(),
-                                skipMaxHeight = preferences.realCuganSkipMaxSizeHeight().get(),
-                                tileSize = preferences.realCuganTileSize().get(),
-                                precision = preferences.realCuganPrecision().get(),
-                                fp16Arithmetic = preferences.realCuganFp16Arithmetic().get(),
-                                processingBackend = preferences.realCuganProcessingBackend().get(),
-                            )
+                            val configHash = ImageEnhancementCache.getConfigHash(preferences)
                             logcat(LogPriority.DEBUG) {
                                 "TachiyomiImageDecoder: Page $pageIndex/$pageVariant configHash=$configHash"
                             }
@@ -491,12 +485,14 @@ class TachiyomiImageDecoder(private val resources: ImageSource, private val opti
                 DecodeResult(
                     image = bitmap.asImage(),
                     isSampled = sampleSize > 1,
-                )
+                ).also { bitmap = null }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 logcat(LogPriority.ERROR, e) { "TachiyomiImageDecoder: Critical failure during decode" }
                 null
+            } finally {
+                bitmap?.let { if (!it.isRecycled) it.recycle() }
             }
         }
     }
@@ -514,20 +510,7 @@ class TachiyomiImageDecoder(private val resources: ImageSource, private val opti
 
         val context = Injekt.get<android.app.Application>()
         ImageEnhancementCache.init(context)
-        val configHash = ImageEnhancementCache.getConfigHash(
-            noise = preferences.realCuganNoiseLevel().get(),
-            scale = preferences.realCuganScale().get(),
-            model = preferences.realCuganModel().get(),
-            realEsrganStyle = preferences.realEsrganStyle().get(),
-            maxWidth = preferences.realCuganMaxSizeWidth().get(),
-            maxHeight = preferences.realCuganMaxSizeHeight().get(),
-            skipMaxWidth = preferences.realCuganSkipMaxSizeWidth().get(),
-            skipMaxHeight = preferences.realCuganSkipMaxSizeHeight().get(),
-            tileSize = preferences.realCuganTileSize().get(),
-            precision = preferences.realCuganPrecision().get(),
-            fp16Arithmetic = preferences.realCuganFp16Arithmetic().get(),
-            processingBackend = preferences.realCuganProcessingBackend().get(),
-        )
+        val configHash = ImageEnhancementCache.getConfigHash(preferences)
         val cachedFile = ImageEnhancementCache.getCachedImage(
             mangaId,
             chapterId,

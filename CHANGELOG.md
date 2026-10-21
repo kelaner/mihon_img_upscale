@@ -12,6 +12,11 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+## [v1.3.15.1] - 2026-10-21
+
+### Improved
+- Reduce the default Real-CUGAN enhanced-page preload window from three pages to one, limiting background inference and cache work while preserving the visible page's enhancement quality.
+
 ## [v1.3.14] - 2026-10-16
 
 ### Changed

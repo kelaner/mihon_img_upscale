@@ -95,6 +95,7 @@ import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import uy.kohesive.injekt.injectLazy
 import java.util.WeakHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.roundToInt
 
 /**
@@ -251,10 +252,20 @@ open class ReaderPageImageView @JvmOverloads constructor(
     private var pageView: View? = null
     private var currentLoadedUri: String? = null
     private var imageRevision = 0
+    private val statusUpdateVersion = AtomicInteger(0)
     private var currentCachedFile: java.io.File? = null
     private var originalStreamFn: (() -> java.io.InputStream)? = null
     private var enhancedRecoveryCount = 0
     private var lastStatusText: String? = null
+
+    private data class EnhancementPollingKey(
+        val revision: Int,
+        val mangaId: Long,
+        val chapterId: Long,
+        val pageIndex: Int,
+        val pageVariant: String,
+        val configHash: String,
+    )
 
     var enhancedImageSourceFactory: ((java.io.File) -> BufferedSource?)? = null
     var originalImageSourceFactory: (() -> BufferedSource?)? = null
@@ -265,6 +276,7 @@ open class ReaderPageImageView @JvmOverloads constructor(
     private var config: Config? = null
 
     private var processingJob: Job? = null
+    private var enhancementPollingKey: EnhancementPollingKey? = null
     private var enhancedBitmap: Bitmap? = null
     private var processedSwapView: SubsamplingScaleImageView? = null
     private var outgoingProcessedView: SubsamplingScaleImageView? = null
@@ -313,7 +325,9 @@ open class ReaderPageImageView @JvmOverloads constructor(
 
     private fun updateStatus(text: String?) {
         lastStatusText = text
+        val updateVersion = statusUpdateVersion.incrementAndGet()
         post {
+            if (updateVersion != statusUpdateVersion.get()) return@post
             if (suppressDefaultStatus) {
                 statusView.isVisible = false
                 return@post
@@ -381,6 +395,7 @@ open class ReaderPageImageView @JvmOverloads constructor(
         currentCachedFile = null
         currentLoadedUri = null
         processingJob?.cancel()
+        enhancementPollingKey = null
         clearProcessedSwapView()
         pageView?.alpha = 1f
         enhancedOverlay.setImageBitmap(null)
@@ -724,20 +739,7 @@ open class ReaderPageImageView @JvmOverloads constructor(
         return enhancementVariantOverride ?: readerPage?.enhancementKeySuffix.orEmpty()
     }
 
-    private fun currentEnhancementConfigHash(): String = ImageEnhancementCache.getConfigHash(
-        noise = realCuganNoiseLevel,
-        scale = realCuganScale,
-        model = realCuganModel,
-        realEsrganStyle = preferences.realEsrganStyle().get(),
-        maxWidth = realCuganMaxSizeWidth,
-        maxHeight = realCuganMaxSizeHeight,
-        skipMaxWidth = realCuganSkipMaxSizeWidth,
-        skipMaxHeight = realCuganSkipMaxSizeHeight,
-        tileSize = tileSize,
-        precision = preferences.realCuganPrecision().get(),
-        fp16Arithmetic = preferences.realCuganFp16Arithmetic().get(),
-        processingBackend = preferences.realCuganProcessingBackend().get(),
-    )
+    private fun currentEnhancementConfigHash(): String = ImageEnhancementCache.getConfigHash(preferences)
 
     private fun buildEnhancementDataProvider(
         streamFn: (() -> java.io.InputStream)? = null,
@@ -799,20 +801,7 @@ open class ReaderPageImageView @JvmOverloads constructor(
         if (pIdx < 0 || mId == -1L || cId == -1L) return
 
         ImageEnhancementCache.init(context)
-        val configHash = ImageEnhancementCache.getConfigHash(
-            noise = realCuganNoiseLevel,
-            scale = realCuganScale,
-            model = realCuganModel,
-            realEsrganStyle = preferences.realEsrganStyle().get(),
-            maxWidth = realCuganMaxSizeWidth,
-            maxHeight = realCuganMaxSizeHeight,
-            skipMaxWidth = realCuganSkipMaxSizeWidth,
-            skipMaxHeight = realCuganSkipMaxSizeHeight,
-            tileSize = tileSize,
-            precision = preferences.realCuganPrecision().get(),
-            fp16Arithmetic = preferences.realCuganFp16Arithmetic().get(),
-            processingBackend = preferences.realCuganProcessingBackend().get(),
-        )
+        val configHash = ImageEnhancementCache.getConfigHash(preferences)
         val pageVariant = enhancementVariant()
 
         if (ImageEnhancementCache.getCachedImage(mId, cId, pIdx, configHash, pageVariant) != null) return
@@ -904,20 +893,7 @@ open class ReaderPageImageView @JvmOverloads constructor(
             // 1. Check cache status and update UI
             if (realCuganEnabled) {
                 ImageEnhancementCache.init(context)
-                val configHash = ImageEnhancementCache.getConfigHash(
-                    noise = realCuganNoiseLevel,
-                    scale = realCuganScale,
-                    model = realCuganModel,
-                    realEsrganStyle = preferences.realEsrganStyle().get(),
-                    maxWidth = realCuganMaxSizeWidth,
-                    maxHeight = realCuganMaxSizeHeight,
-                    skipMaxWidth = realCuganSkipMaxSizeWidth,
-                    skipMaxHeight = realCuganSkipMaxSizeHeight,
-                    tileSize = tileSize,
-                    precision = preferences.realCuganPrecision().get(),
-                    fp16Arithmetic = preferences.realCuganFp16Arithmetic().get(),
-                    processingBackend = preferences.realCuganProcessingBackend().get(),
-                )
+                val configHash = ImageEnhancementCache.getConfigHash(preferences)
                 val pageVariant = enhancementVariant()
 
                 val cachedFile = ImageEnhancementCache.getCachedImage(mId, cId, pIdx, configHash, pageVariant)
@@ -1032,7 +1008,9 @@ open class ReaderPageImageView @JvmOverloads constructor(
 
     fun setImage(drawable: Drawable, config: Config) {
         imageRevision++
+        statusUpdateVersion.incrementAndGet()
         processingJob?.cancel()
+        enhancementPollingKey = null
         currentCachedFile = null
         enhancedRecoveryCount = 0
         originalStreamFn = null
@@ -1048,7 +1026,9 @@ open class ReaderPageImageView @JvmOverloads constructor(
 
     fun setImage(source: BufferedSource, isAnimated: Boolean, config: Config, streamFn: (() -> java.io.InputStream)? = null) {
         imageRevision++
+        statusUpdateVersion.incrementAndGet()
         processingJob?.cancel()
+        enhancementPollingKey = null
         currentCachedFile = null
         enhancedRecoveryCount = 0
         originalStreamFn = streamFn
@@ -1069,6 +1049,10 @@ open class ReaderPageImageView @JvmOverloads constructor(
         stripRequest?.dispose()
         stripRequest = null
         imageRevision++
+        statusUpdateVersion.incrementAndGet()
+        processingJob?.cancel()
+        processingJob = null
+        enhancementPollingKey = null
         currentCachedFile = null
         originalStreamFn = null
         clearProcessedSwapView()
@@ -1240,20 +1224,7 @@ open class ReaderPageImageView @JvmOverloads constructor(
         }
 
         ImageEnhancementCache.init(context)
-        val configHash = ImageEnhancementCache.getConfigHash(
-            noise = realCuganNoiseLevel,
-            scale = realCuganScale,
-            model = realCuganModel,
-            realEsrganStyle = preferences.realEsrganStyle().get(),
-            maxWidth = realCuganMaxSizeWidth,
-            maxHeight = realCuganMaxSizeHeight,
-            skipMaxWidth = realCuganSkipMaxSizeWidth,
-            skipMaxHeight = realCuganSkipMaxSizeHeight,
-            tileSize = tileSize,
-            precision = preferences.realCuganPrecision().get(),
-            fp16Arithmetic = preferences.realCuganFp16Arithmetic().get(),
-            processingBackend = preferences.realCuganProcessingBackend().get(),
-        )
+        val configHash = ImageEnhancementCache.getConfigHash(preferences)
         val pageVariant = enhancementVariant()
 
         val cachedFile = ImageEnhancementCache.getCachedImage(mId, cId, pIdx, configHash, pageVariant)
@@ -1329,8 +1300,7 @@ open class ReaderPageImageView @JvmOverloads constructor(
             }
         }
 
-        // Simplified polling for the enhanced image in cache
-        // Simplified polling for the enhanced image in cache
+        // Observe cache events while the page remains bound.
         startEnhancementPolling(mId, cId, pIdx, configHash, originalData, streamFn)
     }
 
@@ -1345,106 +1315,113 @@ open class ReaderPageImageView @JvmOverloads constructor(
         originalData: Any? = null,
         streamFn: (() -> java.io.InputStream)? = null,
     ) {
+        val pageVariant = enhancementVariant()
+        val key = EnhancementPollingKey(imageRevision, mId, cId, pIdx, pageVariant, configHash)
+        if (enhancementPollingKey == key && processingJob?.isActive == true) return
         processingJob?.cancel()
+        enhancementPollingKey = key
         processingJob = viewScope.launchIO {
             try {
-                val pageVariant = enhancementVariant()
                 var wasEnhancing = false
                 var shouldCheckCache = true
                 val cacheEvents = ImageEnhancementCache.events
                     .filter { it.affects(mId, cId, pIdx, configHash, pageVariant) }
                     .produceIn(this)
-                // The queue may legitimately take longer than a minute for a Webtoon page
-                // split into several segments. Keep observing while this frame is attached;
-                // recycle()/detach cancels this job when it is no longer useful.
-                while (isActive) {
-                    if (shouldCheckCache) {
-                        shouldCheckCache = false
-                        if (ImageEnhancementCache.isSkipped(mId, cId, pIdx, configHash, pageVariant)) {
-                            withUIContext { updateStatus(context.stringResource(MR.strings.reader_status_raw)) }
-                            return@launchIO
+                try {
+                    // The queue may legitimately take longer than a minute for a Webtoon page
+                    // split into several segments. Keep observing while this frame is attached;
+                    // recycle()/detach cancels this job when it is no longer useful.
+                    while (isActive) {
+                        if (shouldCheckCache) {
+                            shouldCheckCache = false
+                            if (ImageEnhancementCache.isSkipped(mId, cId, pIdx, configHash, pageVariant)) {
+                                withUIContext { updateStatus(context.stringResource(MR.strings.reader_status_raw)) }
+                                return@launchIO
+                            }
+                            val file = ImageEnhancementCache.getCachedImage(mId, cId, pIdx, configHash, pageVariant)
+                            if (file != null) {
+                                logcat(LogPriority.DEBUG) {
+                                    "ReaderPageImageView: Page $pIdx/$pageVariant found in cache after cache event: ${file.absolutePath}"
+                                }
+                                val transformedSource = enhancedImageSourceFactory?.invoke(file)
+                                if (transformedSource != null) {
+                                    withUIContext {
+                                        setProcessedSource(file, transformedSource = transformedSource)
+                                    }
+                                    return@launchIO
+                                }
+
+                                val source = ImageEnhancementCache.readCachedImage(file)
+
+                                if (source != null) {
+                                    withUIContext {
+                                        setProcessedSource(file, transformedSource = source)
+                                    }
+                                    return@launchIO
+                                } else {
+                                    healInvalidEnhancedCache(
+                                        mId = mId,
+                                        cId = cId,
+                                        pIdx = pIdx,
+                                        configHash = configHash,
+                                        triggerData = originalData,
+                                        streamFn = streamFn,
+                                        forceCurrentPage = pIdx == currentGlobalPageIndex,
+                                    )
+                                }
+                            }
                         }
-                        val file = ImageEnhancementCache.getCachedImage(mId, cId, pIdx, configHash, pageVariant)
-                        if (file != null) {
-                            logcat(LogPriority.DEBUG) {
-                                "ReaderPageImageView: Page $pIdx/$pageVariant found in cache after cache event: ${file.absolutePath}"
-                            }
-                            val transformedSource = enhancedImageSourceFactory?.invoke(file)
-                            if (transformedSource != null) {
-                                withUIContext {
-                                    setProcessedSource(file, transformedSource = transformedSource)
-                                }
-                                return@launchIO
-                            }
 
-                            val source = ImageEnhancementCache.readCachedImage(file)
-
-                            if (source != null) {
-                                withUIContext {
-                                    setProcessedSource(file, transformedSource = source)
-                                }
-                                return@launchIO
-                            } else {
-                                healInvalidEnhancedCache(
-                                    mId = mId,
-                                    cId = cId,
-                                    pIdx = pIdx,
-                                    configHash = configHash,
-                                    triggerData = originalData,
-                                    streamFn = streamFn,
-                                    forceCurrentPage = pIdx == currentGlobalPageIndex,
+                        // Check progress status
+                        if (ImageEnhancer.isActivelyProcessing(mId, cId, pIdx, pageVariant)) {
+                            wasEnhancing = true
+                            val rawProgress = eu.kanade.tachiyomi.util.waifu2x.Waifu2x.getProgressPercent()
+                            if (rawProgress in 0..100) {
+                                updateStatus(
+                                    context.stringResource(MR.strings.reader_status_enhancing_progress, rawProgress),
                                 )
+                            } else {
+                                val dots = (rawProgress % 3).let { if (it < 0) -it else it } + 1
+                                updateStatus(context.stringResource(MR.strings.reader_status_enhancing) + ".".repeat(dots))
+                            }
+                        } else if (ImageEnhancer.hasRequest(mId, cId, pIdx, pageVariant)) {
+                            if (!wasEnhancing) {
+                                updateStatus(context.stringResource(MR.strings.reader_status_queued))
+                            } else {
+                                updateStatus(context.stringResource(MR.strings.reader_status_finishing))
+                            }
+                        } else {
+                            // Not in queue, not cached - might need to re-enqueue
+                            val current = currentGlobalPageIndex
+                            val shouldHeal = pIdx >= current && pIdx <= current + preloadSize
+                            if (shouldHeal && !ImageEnhancementCache.isSkipped(mId, cId, pIdx, configHash, pageVariant)) {
+                                logcat(LogPriority.WARN) {
+                                    "ReaderPageImageView: Polling re-enqueue page $pIdx/$pageVariant (cur=$current)"
+                                }
+                                val isCurrent = ImageEnhancer.isFocusedTarget(pIdx, pageVariant)
+                                enqueueEnhancement(
+                                    mId,
+                                    cId,
+                                    pIdx,
+                                    highPriority = isCurrent,
+                                    originalData = originalData,
+                                    streamFn = streamFn,
+                                )
+                            } else {
+                                updateStatus(context.stringResource(MR.strings.reader_status_raw))
+                                delay(2000)
+                                return@launchIO
                             }
                         }
-                    }
 
-                    // Check progress status
-                    if (ImageEnhancer.isActivelyProcessing(mId, cId, pIdx, pageVariant)) {
-                        wasEnhancing = true
-                        val rawProgress = eu.kanade.tachiyomi.util.waifu2x.Waifu2x.getProgressPercent()
-                        if (rawProgress in 0..100) {
-                            updateStatus(
-                                context.stringResource(MR.strings.reader_status_enhancing_progress, rawProgress),
-                            )
-                        } else {
-                            val dots = (rawProgress % 3).let { if (it < 0) -it else it } + 1
-                            updateStatus(context.stringResource(MR.strings.reader_status_enhancing) + ".".repeat(dots))
+                        val event = withTimeoutOrNull(500) {
+                            cacheEvents.receive()
                         }
-                    } else if (ImageEnhancer.hasRequest(mId, cId, pIdx, pageVariant)) {
-                        if (!wasEnhancing) {
-                            updateStatus(context.stringResource(MR.strings.reader_status_queued))
-                        } else {
-                            updateStatus(context.stringResource(MR.strings.reader_status_finishing))
-                        }
-                    } else {
-                        // Not in queue, not cached - might need to re-enqueue
-                        val current = currentGlobalPageIndex
-                        val shouldHeal = pIdx >= current && pIdx <= current + preloadSize
-                        if (shouldHeal && !ImageEnhancementCache.isSkipped(mId, cId, pIdx, configHash, pageVariant)) {
-                            logcat(LogPriority.WARN) {
-                                "ReaderPageImageView: Polling re-enqueue page $pIdx/$pageVariant (cur=$current)"
-                            }
-                            val isCurrent = ImageEnhancer.isFocusedTarget(pIdx, pageVariant)
-                            enqueueEnhancement(
-                                mId,
-                                cId,
-                                pIdx,
-                                highPriority = isCurrent,
-                                originalData = originalData,
-                                streamFn = streamFn,
-                            )
-                        } else {
-                            updateStatus(context.stringResource(MR.strings.reader_status_raw))
-                            delay(2000)
-                            return@launchIO
-                        }
+                        shouldCheckCache = event is ImageEnhancementCache.CacheEvent.Saved ||
+                            event is ImageEnhancementCache.CacheEvent.Skipped
                     }
-
-                    val event = withTimeoutOrNull(500) {
-                        cacheEvents.receive()
-                    }
-                    shouldCheckCache = event is ImageEnhancementCache.CacheEvent.Saved ||
-                        event is ImageEnhancementCache.CacheEvent.Skipped
+                } finally {
+                    cacheEvents.cancel()
                 }
             } catch (_: CancellationException) {
                 return@launchIO
@@ -1596,9 +1573,11 @@ open class ReaderPageImageView @JvmOverloads constructor(
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
         imageRevision++
+        statusUpdateVersion.incrementAndGet()
         currentCachedFile = null
         processingJob?.cancel()
         processingJob = null
+        enhancementPollingKey = null
 
         enhancedOverlay.setImageBitmap(null)
         enhancedBitmap?.recycle()
