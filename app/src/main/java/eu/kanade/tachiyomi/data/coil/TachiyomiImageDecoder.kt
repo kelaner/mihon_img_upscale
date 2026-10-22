@@ -261,7 +261,7 @@ class TachiyomiImageDecoder(private val resources: ImageSource, private val opti
                                     val tileSleepMs = when (perfMode) {
                                         1 -> 5
                                         2 -> 15
-                                        else -> 0
+                                        else -> 2
                                     }
                                     val tileSize = preferences.realCuganTileSize().get().coerceAtLeast(32)
                                     val precision = preferences.realCuganPrecision().get().coerceIn(0, 3)

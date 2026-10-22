@@ -16,11 +16,13 @@ import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runInterruptible
 import logcat.LogPriority
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import tachiyomi.core.common.util.system.logcat
@@ -33,7 +35,7 @@ import java.util.concurrent.atomic.AtomicInteger
 
 object ImageEnhancer {
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
-    private val pendingRequests = ConcurrentHashMap<String, Int>()
+    private val pendingRequests = ConcurrentHashMap<String, EnhanceRequest>()
 
     // Priority Queue order:
     // 1. Current visible primary page
@@ -42,6 +44,7 @@ object ImageEnhancer {
     // 4. Normal preload requests
     // Then Distance from Target ASC, Seq ASC
     private val queue = PriorityBlockingQueue<EnhanceRequest>()
+    private val queueSignal = Channel<Unit>(Channel.CONFLATED)
     private val seqGenerator = AtomicInteger(0)
     private val generation = AtomicInteger(0)
     private val runtimeInitialized = AtomicBoolean(false)
@@ -80,6 +83,7 @@ object ImageEnhancer {
     // Current page the user is viewing. Used to prioritize requests closest to this page.
     @Volatile
     var targetPageIndex: Int = 0
+        private set
 
     @Volatile
     private var targetPageVariant: String = ""
@@ -90,7 +94,7 @@ object ImageEnhancer {
     @Volatile
     private var targetSecondaryPageVariant: String = ""
 
-    data class EnhanceRequest(
+    class EnhanceRequest(
         val context: Context,
         val mangaId: Long,
         val chapterId: Long,
@@ -145,12 +149,26 @@ object ImageEnhancer {
                         isFirstRequestAfterReset = false
                     }
 
-                    val req = runInterruptible { queue.take() }
-                    if (req.generation == generation.get()) {
-                        processRequest(req)
-                    } else {
-                        pendingRequests.remove(req.key, req.generation)
+                    val req = synchronized(this@ImageEnhancer) {
+                        var candidate = queue.poll()
+                        while (candidate != null && !isCurrentRequest(candidate)) {
+                            pendingRequests.remove(candidate.key, candidate)
+                            candidate = queue.poll()
+                        }
+                        if (candidate != null) {
+                            activeMangaId = candidate.mangaId
+                            activeChapterId = candidate.chapterId
+                            activePageIndex = candidate.pageIndex
+                            activePageVariant = candidate.pageVariant
+                            activeRequest = candidate
+                        }
+                        candidate
                     }
+                    if (req == null) {
+                        queueSignal.receive()
+                        continue
+                    }
+                    processRequest(req)
                 } catch (e: Exception) {
                     if (e !is InterruptedException && e !is CancellationException) {
                         logcat(LogPriority.ERROR, e) { "ImageEnhancer: Worker loop error" }
@@ -185,6 +203,7 @@ object ImageEnhancer {
         enhanceLazy(context, mangaId, chapterId, pageIndex, highPriority, pageVariant) { data }
     }
 
+    @Synchronized
     fun enhanceLazy(
         context: Context,
         mangaId: Long,
@@ -209,38 +228,14 @@ object ImageEnhancer {
         val requestKey = requestKey(mangaId, chapterId, pageIndex, pageVariant)
         val requestGeneration = generation.get()
 
-        val existingGeneration = pendingRequests[requestKey]
-        if (existingGeneration != null) {
-            if (effectiveHighPriority) {
-                val existingRequest = queue.firstOrNull {
-                    it.key == requestKey && it.generation == existingGeneration
-                }
-                if (existingRequest?.priority == 1) return
-                // Upgrade priority: Remove existing (likely Low) and re-add as High
-                val removed = queue.removeIf {
-                    it.mangaId == mangaId &&
-                        it.chapterId == chapterId &&
-                        it.pageIndex == pageIndex &&
-                        it.pageVariant == pageVariant &&
-                        it.generation == existingGeneration
-                }
-                if (removed) {
-                    logcat(LogPriority.DEBUG) {
-                        "ImageEnhancer: Upgrading page $pageIndex/$pageVariant to High Priority"
-                    }
-                    pendingRequests.remove(requestKey, existingGeneration)
-                    // Proceed to add below
-                } else {
-                    // Already processing or failed to remove, skip
-                    return
-                }
-            } else {
-                // Already pending and we are Low priority, so skip
-                return
-            }
+        val existingRequest = pendingRequests[requestKey]
+        if (existingRequest != null) {
+            if (!effectiveHighPriority || existingRequest.priority == 1) return
+            // Replace only a queued preload; the worker publishes active under this same lock.
+            if (!queue.remove(existingRequest)) return
+            existingRequest.cancelled.set(true)
+            pendingRequests.remove(requestKey, existingRequest)
         }
-
-        if (pendingRequests.putIfAbsent(requestKey, requestGeneration) != null) return
 
         if (isInitialTargetRequest) {
             initialTargetEnqueued = true
@@ -258,7 +253,9 @@ object ImageEnhancer {
             requestGeneration,
             seqGenerator.getAndIncrement(),
         )
+        pendingRequests[requestKey] = req
         queue.offer(req)
+        queueSignal.trySend(Unit)
 
         // A visible page may interrupt background work, but another preloaded page should not be
         // discarded just because the reader advanced within the preload window.
@@ -277,6 +274,7 @@ object ImageEnhancer {
         logcat(LogPriority.DEBUG) { "ImageEnhancer: Enqueued page $pageIndex/$pageVariant (priority=$priorityLevel)" }
     }
 
+    @Synchronized
     fun reset(initialPageIndex: Int = 0) {
         cancelAll(reason = "reset")
         queue.clear()
@@ -292,6 +290,7 @@ object ImageEnhancer {
         logcat(LogPriority.DEBUG) { "ImageEnhancer: Resetting state to page $initialPageIndex" }
     }
 
+    @Synchronized
     fun cancelAll(reason: String = "cancelAll", resetNative: Boolean = true) {
         generation.incrementAndGet()
         queue.clear()
@@ -324,6 +323,7 @@ object ImageEnhancer {
         logcat(LogPriority.DEBUG) { "ImageEnhancer: Cancelled all enhancement work (reason=$reason)" }
     }
 
+    @Synchronized
     fun reprioritizeAround(
         pageIndex: Int,
         pageVariant: String = "",
@@ -362,31 +362,26 @@ object ImageEnhancer {
             activePageVariant == pageVariant
     }
 
+    @Synchronized
     fun cancel(mangaId: Long, chapterId: Long, pageIndex: Int, pageVariant: String = "") {
         val requestKey = requestKey(mangaId, chapterId, pageIndex, pageVariant)
-        if (pendingRequests.remove(requestKey) != null) {
-            val removed = queue.removeIf {
-                it.mangaId == mangaId && it.chapterId == chapterId && it.pageIndex == pageIndex &&
-                    it.pageVariant == pageVariant
-            }
-            if (removed) {
-                logcat(LogPriority.DEBUG) { "ImageEnhancer: Cancelled page $pageIndex/$pageVariant" }
-            }
-        }
-        if (
-            activeMangaId == mangaId &&
-            activeChapterId == chapterId &&
-            activePageIndex == pageIndex &&
-            activePageVariant == pageVariant
-        ) {
-            preemptActiveRequest("page cancelled")
+        val request = pendingRequests[requestKey] ?: return
+        request.requeueOnCancel.set(false)
+        request.cancelled.set(true)
+        queue.remove(request)
+        pendingRequests.remove(requestKey, request)
+        if (activeRequest === request) {
+            Waifu2x.abortProcessing()
+            activeJob?.cancel(CancellationException("Image enhancement page cancelled"))
         }
     }
 
+    @Synchronized
     fun cancelRequestsLessThan(context: Context, mangaId: Long, chapterId: Long, thresholdPageIndex: Int) {
         queue.removeIf { req ->
             if (req.mangaId == mangaId && req.chapterId == chapterId && req.pageIndex < thresholdPageIndex) {
-                pendingRequests.remove(req.key, req.generation)
+                req.cancelled.set(true)
+                pendingRequests.remove(req.key, req)
                 logcat(LogPriority.DEBUG) {
                     "ImageEnhancer: Pruned page ${req.pageIndex}/${req.pageVariant} (reason: < $thresholdPageIndex)"
                 }
@@ -397,10 +392,12 @@ object ImageEnhancer {
         }
     }
 
+    @Synchronized
     fun cancelRequestsGreaterThan(context: Context, mangaId: Long, chapterId: Long, thresholdPageIndex: Int) {
         queue.removeIf { req ->
             if (req.mangaId == mangaId && req.chapterId == chapterId && req.pageIndex > thresholdPageIndex) {
-                pendingRequests.remove(req.key, req.generation)
+                req.cancelled.set(true)
+                pendingRequests.remove(req.key, req)
                 logcat(LogPriority.DEBUG) {
                     "ImageEnhancer: Pruned page ${req.pageIndex}/${req.pageVariant} (reason: > $thresholdPageIndex)"
                 }
@@ -411,21 +408,31 @@ object ImageEnhancer {
         }
     }
 
+    private fun isCurrentRequest(req: EnhanceRequest): Boolean =
+        req.generation == generation.get() && pendingRequests[req.key] === req && !req.cancelled.get()
+
     private suspend fun processRequest(req: EnhanceRequest) {
         try {
-            if (req.generation != generation.get()) return
-            activeMangaId = req.mangaId
-            activeChapterId = req.chapterId
-            activePageIndex = req.pageIndex
-            activePageVariant = req.pageVariant
-            activeRequest = req
+            val resetJob = synchronized(this) {
+                if (!isCurrentRequest(req)) return
+                nativeResetJob
+            }
+            resetJob?.join()
+            if (!isCurrentRequest(req)) return
             logcat(LogPriority.DEBUG) {
                 "ImageEnhancer: Processing page ${req.pageIndex}/${req.pageVariant} (priority=${req.priority})"
             }
             val data = req.dataProvider() ?: return
-            if (req.generation != generation.get() || req.cancelled.get()) return
+            // Native preparation takes the native mutex; never hold the scheduler lock
+            // while waiting for an earlier native operation to release it.
+            if (!isCurrentRequest(req)) return
             Waifu2x.prepareProcessing()
-            if (req.cancelled.get()) return
+            synchronized(this) {
+                if (!isCurrentRequest(req)) {
+                    Waifu2x.abortProcessing()
+                    return
+                }
+            }
             val request = ImageRequest.Builder(req.context)
                 .data(data)
                 .memoryCachePolicy(CachePolicy.DISABLED)
@@ -437,37 +444,42 @@ object ImageEnhancer {
                 .pageVariant(req.pageVariant)
                 .build()
 
-            val disposable = SingletonImageLoader.get(req.context).enqueue(request)
-            val job = disposable.job
-            activeJob = job
-            if (req.generation != generation.get() || req.cancelled.get()) {
-                Waifu2x.abortProcessing()
-                job.cancel(CancellationException("Image enhancement request became obsolete"))
+            val job = scope.async(start = CoroutineStart.LAZY) {
+                SingletonImageLoader.get(req.context).execute(request)
+            }
+            synchronized(this) {
+                if (activeRequest === req) activeJob = job
+                if (!isCurrentRequest(req)) {
+                    Waifu2x.abortProcessing()
+                    job.cancel(CancellationException("Image enhancement request became obsolete"))
+                }
             }
             job.await()
         } finally {
-            val shouldRequeue = req.requeueOnCancel.get() && req.generation == generation.get()
-            activeMangaId = -1L
-            activeChapterId = -1L
-            activePageIndex = -1
-            activePageVariant = ""
-            activeJob = null
-            activeRequest = null
-            pendingRequests.remove(req.key, req.generation)
-
-            if (shouldRequeue) {
-                logcat(LogPriority.DEBUG) {
-                    "ImageEnhancer: Re-queueing preempted preload page ${req.pageIndex}/${req.pageVariant}"
+            synchronized(this) {
+                if (activeRequest === req) {
+                    activeMangaId = -1L
+                    activeChapterId = -1L
+                    activePageIndex = -1
+                    activePageVariant = ""
+                    activeJob = null
+                    activeRequest = null
                 }
-                enhanceLazy(
-                    context = req.context,
-                    mangaId = req.mangaId,
-                    chapterId = req.chapterId,
-                    pageIndex = req.pageIndex,
-                    highPriority = false,
-                    pageVariant = req.pageVariant,
-                    dataProvider = req.dataProvider,
-                )
+                val removed = pendingRequests.remove(req.key, req)
+                if (removed && req.requeueOnCancel.get() && req.generation == generation.get()) {
+                    logcat(LogPriority.DEBUG) {
+                        "ImageEnhancer: Re-queueing preempted preload page ${req.pageIndex}/${req.pageVariant}"
+                    }
+                    enhanceLazy(
+                        context = req.context,
+                        mangaId = req.mangaId,
+                        chapterId = req.chapterId,
+                        pageIndex = req.pageIndex,
+                        highPriority = false,
+                        pageVariant = req.pageVariant,
+                        dataProvider = req.dataProvider,
+                    )
+                }
             }
         }
     }
@@ -510,10 +522,10 @@ object ImageEnhancer {
 
     private fun updatePerformanceSettings() {
         val sleepMs = when (preferences.realCuganPerformanceMode().get()) {
-            0 -> 0
+            0 -> 2
             1 -> 5
             2 -> 15
-            else -> 0
+            else -> 2
         }
         Waifu2x.updatePerformance(sleepMs, preferences.realCuganTileSize().get().coerceAtLeast(32))
     }

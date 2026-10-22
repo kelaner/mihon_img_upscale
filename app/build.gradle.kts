@@ -166,8 +166,8 @@ android {
     defaultConfig {
         applicationId = "app.mihonk"
 
-        versionCode = 43
-        versionName = "1.3.14.2"
+        versionCode = 44
+        versionName = "1.3.14.3"
         buildConfigField("int", "UPSTREAM_VERSION_CODE", "38")
 
         buildConfigField("boolean", "TELEMETRY_INCLUDED", "${Config.includeTelemetry}")
