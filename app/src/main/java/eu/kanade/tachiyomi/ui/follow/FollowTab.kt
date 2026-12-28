@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -95,7 +96,7 @@ data object FollowTab : Tab {
         DisposableEffect(model) {
             onDispose { model.search(null, emptyList()) }
         }
-        Column(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().statusBarsPadding()) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(stringResource(MR.strings.follow_title), style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(16.dp))
                 TextButton(onClick = { settings = true }) { Text(stringResource(MR.strings.follow_settings)) }
