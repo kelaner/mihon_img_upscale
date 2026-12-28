@@ -119,6 +119,8 @@ fun BrowseSourceToolbar(
                 },
             )
 
+            if (searchQuery != null) FollowKeywordButton(searchQuery)
+
             DropdownMenu(
                 expanded = selectingDisplayMode,
                 onDismissRequest = { selectingDisplayMode = false },

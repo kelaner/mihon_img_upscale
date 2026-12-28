@@ -1,5 +1,39 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="follow_settings_title">Follow settings</string>
+    <string name="follow_source_label">Source: %1$s</string>
+    <string name="follow_source_choose">Select a source</string>
+    <string name="follow_sort_label">Sort: %1$s</string>
+    <string name="follow_sort_newest">Recently followed</string>
+    <string name="follow_sort_oldest">First followed</string>
+    <string name="follow_sort_name_asc">Name ascending</string>
+    <string name="follow_sort_name_desc">Name descending</string>
+    <string name="follow_sort_random">Random</string>
+    <string name="follow_cover_count">Cover count: %1$d</string>
+    <string name="follow_done">Done</string>
+    <string name="follow_delete_title">Remove followed keywords</string>
+    <string name="follow_delete_confirmation">Remove %1$d selected followed keywords?</string>
+    <string name="follow_delete">Remove</string>
+    <string name="follow_import_result_title">Import result</string>
+    <string name="follow_ok">OK</string>
+    <string name="follow_title">Following</string>
+    <string name="follow_settings">Settings</string>
+    <string name="follow_refresh">Refresh</string>
+    <string name="follow_add_import">Add / Import</string>
+    <string name="follow_delete_count">Delete (%1$d)</string>
+    <string name="follow_empty">No followed keywords yet. Add a keyword to see titles.</string>
+    <string name="follow_select_source">Select a source to load covers.</string>
+    <string name="follow_loading">Loading…</string>
+    <string name="follow_load_error">Loading failed. Refresh to try again.</string>
+    <string name="follow_no_results">No search results</string>
+    <string name="follow_source_unavailable">Source unavailable</string>
+    <string name="follow_add">Add follow</string>
+    <string name="follow_keyword_input">Paste keywords, one per line</string>
+    <string name="follow_import_result">Added %1$d, skipped %2$d</string>
+    <string name="follow_import">Import</string>
+    <string name="follow_cancel">Cancel</string>
+    <string name="follow_keyword">Follow keyword</string>
+    <string name="follow_unfollow_keyword">Unfollow keyword</string>
     <string name="local_browser_details">Details</string>
     <string name="local_browser_unfavorite_folder">Remove folder from favorites</string>
     <string name="local_browser_favorite_folder">Favorite folder</string>
@@ -44,7 +78,7 @@
     <string name="local_browser_directory_error">Cannot access this directory. It may have moved, or its access permission may have expired. Select the directory again in settings.</string>
     <string name="local_browser_directory_timeout">The directory took too long to respond. Try refreshing or going back.</string>
     <string name="local_browser_open_error">Cannot open this comic. Check that the file is readable and contains supported images.</string>
-    <string name="app_name" translatable="false">Mihon Upscale</string>
+    <string name="app_name" translatable="false">Mihon 关注版</string>
 
     <!-- Generic strings -->
     <string name="on">On</string>

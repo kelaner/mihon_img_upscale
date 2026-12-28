@@ -163,10 +163,10 @@ android {
     namespace = "eu.kanade.tachiyomi"
 
     defaultConfig {
-        applicationId = "app.mihon.upscale"
+        applicationId = "app.mihon.upscale.follow"
 
-        versionCode = 60
-        versionName = "1.3.24"
+        versionCode = 61
+        versionName = "1.3.25"
         buildConfigField("int", "UPSTREAM_VERSION_CODE", "38")
 
         buildConfigField("boolean", "TELEMETRY_INCLUDED", "${Config.includeTelemetry}")

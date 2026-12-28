@@ -47,6 +47,7 @@ fun GlobalSearchToolbar(
     onlyShowHasResults: Boolean,
     onToggleResults: () -> Unit,
     scrollBehavior: TopAppBarScrollBehavior,
+    showFollowButton: Boolean = false,
 ) {
     Column(modifier = Modifier.background(MaterialTheme.colorScheme.surface)) {
         Box {
@@ -56,6 +57,7 @@ fun GlobalSearchToolbar(
                 onSearch = onSearch,
                 onClickCloseSearch = navigateUp,
                 navigateUp = navigateUp,
+                actions = { if (showFollowButton && searchQuery != null) FollowKeywordButton(searchQuery) },
                 scrollBehavior = scrollBehavior,
             )
             if (progress in 1..<total) {

@@ -46,6 +46,7 @@ fun GlobalSearchScreen(
                 onlyShowHasResults = state.onlyShowHasResults,
                 onToggleResults = onToggleResults,
                 scrollBehavior = scrollBehavior,
+                showFollowButton = true,
             )
         },
     ) { paddingValues ->

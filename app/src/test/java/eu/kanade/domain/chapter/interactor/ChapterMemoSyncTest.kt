@@ -3,12 +3,15 @@ package eu.kanade.domain.chapter.interactor
 import eu.kanade.domain.chapter.model.toSChapter
 import eu.kanade.domain.manga.interactor.GetExcludedScanlators
 import eu.kanade.domain.manga.interactor.UpdateManga
+import eu.kanade.tachiyomi.data.download.DownloadManager
+import eu.kanade.tachiyomi.data.download.model.Download
 import eu.kanade.tachiyomi.source.online.HttpSource
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -39,6 +42,8 @@ class ChapterMemoSyncTest {
             bookmark = true,
             lastPageRead = 12,
         )
+        val downloadManager = mockk<DownloadManager>(relaxed = true)
+        every { downloadManager.queueState } returns MutableStateFlow<List<Download>>(emptyList())
         val repository = mockk<ChapterRepository>(relaxed = true)
         val source = mockk<HttpSource>(relaxed = true)
         val libraryPreferences = mockk<LibraryPreferences>()
@@ -52,7 +57,7 @@ class ChapterMemoSyncTest {
             assertEquals(memo, firstArg<eu.kanade.tachiyomi.source.model.SChapter>().memo)
         }
         val sync = SyncChaptersWithSource(
-            downloadManager = mockk(relaxed = true),
+            downloadManager = downloadManager,
             downloadProvider = mockk(relaxed = true),
             chapterRepository = repository,
             shouldUpdateDbChapter = ShouldUpdateDbChapter(),
