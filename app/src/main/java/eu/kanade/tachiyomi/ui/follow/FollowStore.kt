@@ -13,6 +13,7 @@ import org.json.JSONObject
 data class FollowKeyword(
     val name: String,
     val addedAt: Long,
+    val isFavorite: Boolean = false,
 )
 
 enum class FollowSortOrder {
@@ -23,12 +24,19 @@ enum class FollowSortOrder {
     RANDOM,
 }
 
+enum class FollowTitleMode {
+    IN_COVER,
+    BELOW,
+    HIDDEN,
+}
+
 data class FollowState(
     val keywords: List<FollowKeyword> = emptyList(),
     val sourceId: Long? = null,
     val coverCount: Int = 3,
     val sortOrder: FollowSortOrder = FollowSortOrder.ADDED_DESC,
     val autoRefresh: Boolean = true,
+    val titleMode: FollowTitleMode = FollowTitleMode.IN_COVER,
 )
 
 class FollowStore private constructor(context: Context) {
@@ -51,6 +59,15 @@ class FollowStore private constructor(context: Context) {
     fun remove(name: String) {
         val trimmed = name.trim()
         update(mutableState.value.copy(keywords = mutableState.value.keywords.filterNot { it.name.equals(trimmed, ignoreCase = true) }))
+    }
+
+    @Synchronized
+    fun toggleFavorite(name: String) {
+        val trimmed = name.trim()
+        val keywords = mutableState.value.keywords.map {
+            if (it.name.equals(trimmed, ignoreCase = true)) it.copy(isFavorite = !it.isFavorite) else it
+        }
+        update(mutableState.value.copy(keywords = keywords))
     }
 
     @Synchronized
@@ -82,10 +99,13 @@ class FollowStore private constructor(context: Context) {
     @Synchronized
     fun setAutoRefresh(autoRefresh: Boolean) = update(mutableState.value.copy(autoRefresh = autoRefresh))
 
+    @Synchronized
+    fun setTitleMode(titleMode: FollowTitleMode) = update(mutableState.value.copy(titleMode = titleMode))
+
     private fun update(value: FollowState) {
         val keywords = JSONArray()
         value.keywords.forEach { keyword ->
-            keywords.put(JSONObject().put("name", keyword.name).put("addedAt", keyword.addedAt))
+            keywords.put(JSONObject().put("name", keyword.name).put("addedAt", keyword.addedAt).put("isFavorite", keyword.isFavorite))
         }
         val json = JSONObject()
             .put("keywords", keywords)
@@ -93,6 +113,7 @@ class FollowStore private constructor(context: Context) {
             .put("coverCount", value.coverCount)
             .put("sortOrder", value.sortOrder.name)
             .put("autoRefresh", value.autoRefresh)
+            .put("titleMode", value.titleMode.name)
         preferences.edit { putString(KEY, json.toString()) }
         mutableState.value = value
     }
@@ -103,13 +124,15 @@ class FollowStore private constructor(context: Context) {
         FollowState(
             keywords = List(array.length()) { index ->
                 val item = array.getJSONObject(index)
-                FollowKeyword(item.getString("name"), item.getLong("addedAt"))
+                FollowKeyword(item.getString("name"), item.getLong("addedAt"), item.optBoolean("isFavorite", false))
             },
             sourceId = if (json.isNull("sourceId")) null else json.getLong("sourceId"),
             coverCount = json.optInt("coverCount", 3),
             sortOrder = FollowSortOrder.entries.firstOrNull { it.name == json.optString("sortOrder") }
                 ?: FollowSortOrder.ADDED_DESC,
             autoRefresh = json.optBoolean("autoRefresh", true),
+            titleMode = FollowTitleMode.entries.firstOrNull { it.name == json.optString("titleMode") }
+                ?: FollowTitleMode.IN_COVER,
         )
     }.getOrDefault(FollowState())
 

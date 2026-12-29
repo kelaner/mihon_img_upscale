@@ -89,7 +89,33 @@ val qnnModelNames = listOf(
     "span-nomosuni-x2",
     "w2xex-photo-small-x2",
 )
-val stageQnnModels = qnnDlcRoot?.let { dlcRoot ->
+val precompiledQnn = qnnSdkRoot != null && qnnDlcRoot == null
+val stageQnnModels = if (precompiledQnn) {
+    val archive = layout.settingsDirectory.file(
+        "build/release-inputs/verified/MihonK-v1.3.14.2-arm64-v8a-release.apk",
+    ).asFile
+    val names = qnnModelNames.flatMap { model -> listOf(69, 73, 75, 79, 81).map { "$model.v$it" } }
+    tasks.register<Sync>("stageQnnModels") {
+        inputs.file(archive)
+        from(zipTree(archive)) {
+            include(names.map { "assets/qnn-contexts/$it.bin" })
+            eachFile { path = "qnn-models/$name" }
+            includeEmptyDirs = false
+        }
+        into(generatedQnnAssetsDir)
+        doLast {
+            val root = destinationDir.resolve("qnn-models")
+            val entries = names.joinToString(",\n") { name ->
+                val binary = root.resolve("$name.bin")
+                check(binary.length() > 0) { "Missing QNN FP16 context: $name" }
+                val hash = MessageDigest.getInstance("SHA-256").digest(binary.readBytes())
+                    .joinToString("") { "%02x".format(it) }
+                "  \"$name\": \"$hash\""
+            }
+            root.resolve("manifest.json").writeText("{\n$entries\n}\n")
+        }
+    }
+} else qnnDlcRoot?.let { dlcRoot ->
     val modelFiles = qnnModelNames.associateWith { dlcRoot.resolve("$it.dlc") } +
         qnnW8a8ModelNames.associate { model ->
             "$model-w8a8" to requireNotNull(qnnW8a8DlcRoot).resolve("$model-w8a8.dlc")
@@ -165,8 +191,9 @@ android {
     defaultConfig {
         applicationId = "app.mihon.upscale.follow"
 
-        versionCode = 63
-        versionName = "1.3.27"
+        versionCode = 65
+        versionName = "1.3.29"
+        buildConfigField("boolean", "QNN_PRECOMPILED", precompiledQnn.toString())
         buildConfigField("int", "UPSTREAM_VERSION_CODE", "38")
 
         buildConfigField("boolean", "TELEMETRY_INCLUDED", "${Config.includeTelemetry}")

@@ -3,6 +3,7 @@ package eu.kanade.tachiyomi.util.qnn
 import android.content.Context
 import android.os.Build
 import android.util.Log
+import eu.kanade.tachiyomi.BuildConfig
 import eu.kanade.tachiyomi.util.npu.NpuModelStatus
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -42,7 +43,8 @@ object QnnModelContexts {
         return supported
     }
 
-    fun supportsW8a8(modelName: String?): Boolean = modelName == "realesrgan-animevideov3-x2"
+    fun supportsW8a8(modelName: String?): Boolean =
+        !BuildConfig.QNN_PRECOMPILED && modelName == "realesrgan-animevideov3-x2"
 
     fun supportedPrecisions(modelName: String?): List<Int> =
         if (supportsW8a8(modelName)) listOf(0, PRECISION_W8A8) else listOf(0)
@@ -55,13 +57,19 @@ object QnnModelContexts {
         return if (precision == PRECISION_W8A8) "$modelName-w8a8" else modelName
     }
 
-    internal fun contextFile(context: Context, modelName: String, precision: Int = 0): File {
+    internal fun contextFile(context: Context, modelName: String, precision: Int = 0): File =
+        resolveModel(context, modelName, precision).binary
+
+    private data class Model(val asset: String, val hash: String, val binary: File)
+
+    private fun resolveModel(context: Context, modelName: String, precision: Int): Model {
         val manifest =
             JSONObject(context.assets.open("qnn-models/manifest.json").bufferedReader().use { it.readText() })
-        val asset = assetName(modelName, precision)
-        require(manifest.has(asset) && modelName.matches(Regex("[a-z0-9-]+"))) { "Unknown QNN model: $modelName" }
-        val modelHash = manifest.getString(asset)
         val architecture = QualcommHtp.architecture(context) ?: error("No supported HTP runtime")
+        val name = assetName(modelName, precision)
+        val asset = if (BuildConfig.QNN_PRECOMPILED) "$name.v$architecture" else name
+        require(manifest.has(asset) && modelName.matches(Regex("[a-z0-9-]+"))) { "Unknown QNN model: $asset" }
+        val modelHash = manifest.getString(asset)
         // A driver/OS update can invalidate compiled binaries even on the same HTP architecture.
         val identity = listOf(
             CACHE_VERSION,
@@ -74,7 +82,7 @@ object QnnModelContexts {
         ).joinToString("|")
         val key = sha256(identity.toByteArray()).take(32)
         val variant = if (precision == PRECISION_W8A8) "w8a8/" else ""
-        return File(context.noBackupFilesDir, "qnn-contexts/$modelName/$variant$key/context.bin")
+        return Model(asset, modelHash, File(context.noBackupFilesDir, "qnn-contexts/$modelName/$variant$key/context.bin"))
     }
 
     /** Blocking: call on an IO worker. Serialization also prevents duplicate preparations from the UI and decoder. */
@@ -84,11 +92,10 @@ object QnnModelContexts {
         val previous = mutableStates.value[stateKey]
         if (previous is NpuModelStatus.Failed && !retry) return null
         return runCatching {
-            val asset = assetName(modelName, precision)
+            val (asset, modelHash, binary) = resolveModel(context, modelName, precision)
             check(precision == PRECISION_W8A8 || detectFp16Support(context) != false) {
                 "FP16 is unavailable on this device; choose an INT8-capable model or Vulkan"
             }
-            val binary = contextFile(context, modelName, precision)
             val directory = requireNotNull(binary.parentFile)
             check(directory.isDirectory || directory.mkdirs()) { "Unable to create NPU model directory" }
             val checksum = File(directory, "context.sha256")
@@ -102,24 +109,26 @@ object QnnModelContexts {
             check(!binary.exists() || binary.delete()) { "Unable to replace invalid NPU context" }
             checksum.delete()
             val dlc = File(directory, "model.dlc")
-            val temporary = File(directory, "model.dlc.partial")
+            val temporary = File(directory, "model.partial")
+            val extension = if (BuildConfig.QNN_PRECOMPILED) "bin" else "dlc"
             try {
-                context.assets.open("qnn-models/$asset.dlc").use { input ->
+                val started = android.os.SystemClock.elapsedRealtime()
+                context.assets.open("qnn-models/$asset.$extension").use { input ->
                     temporary.outputStream().use(input::copyTo)
                 }
-                check(temporary.renameTo(dlc)) { "Unable to extract NPU model" }
-                val started = android.os.SystemClock.elapsedRealtime()
-                val error =
-                    nativeCompile(dlc.absolutePath, binary.absolutePath, context.applicationInfo.nativeLibraryDir)
-                check(error.isEmpty()) { error }
-                check(binary.length() > 0) { "NPU compilation produced an empty context" }
+                check(sha256(temporary) == modelHash) { "Invalid QNN asset checksum: $asset" }
+                if (BuildConfig.QNN_PRECOMPILED) {
+                    check(temporary.renameTo(binary)) { "Unable to install QNN context" }
+                } else {
+                    check(temporary.renameTo(dlc)) { "Unable to extract NPU model" }
+                    val error = nativeCompile(dlc.absolutePath, binary.absolutePath, context.applicationInfo.nativeLibraryDir)
+                    check(error.isEmpty()) { error }
+                }
+                check(binary.length() > 0) { "Empty NPU context" }
                 val pendingChecksum = File(directory, "context.sha256.partial")
-                pendingChecksum.writeText(sha256(binary))
+                pendingChecksum.writeText(if (BuildConfig.QNN_PRECOMPILED) modelHash else sha256(binary))
                 check(pendingChecksum.renameTo(checksum)) { "Unable to commit NPU context checksum" }
-                Log.i(
-                    TAG,
-                    "Compiled $asset on device in ${android.os.SystemClock.elapsedRealtime() - started} ms",
-                )
+                Log.i(TAG, "Prepared $asset in ${android.os.SystemClock.elapsedRealtime() - started} ms")
             } finally {
                 temporary.delete()
                 dlc.delete()
@@ -131,7 +140,7 @@ object QnnModelContexts {
             }?.forEach { it.deleteRecursively() }
             binary
         }.onFailure { error ->
-            Log.w(TAG, "Unable to prepare $modelName; enhancement skipped", error)
+            Log.e(TAG, "Unable to prepare $stateKey; enhancement skipped", error)
             setState(stateKey, NpuModelStatus.Failed(error.message.orEmpty()))
         }.getOrNull()
     }

@@ -8,6 +8,10 @@
     <string name="follow_sort_setting">排序</string>
     <string name="follow_direction_setting">方向</string>
     <string name="follow_cover_count_setting">封面数量</string>
+    <string name="follow_title_mode_setting">标题显示</string>
+    <string name="follow_title_mode_in_cover">封面内</string>
+    <string name="follow_title_mode_below">封面下方</string>
+    <string name="follow_title_mode_hidden">隐藏</string>
     <string name="follow_sort_date">关注时间</string>
     <string name="follow_sort_name">名称</string>
     <string name="follow_sort_direction">方向：%1$s</string>
@@ -16,7 +20,7 @@
     <string name="follow_auto_refresh">自动刷新可见条目</string>
     <string name="follow_clear_cache">清除关注缓存</string>
     <string name="follow_clear_cache_confirmation">确定清除关注搜索结果缓存吗？</string>
-    <string name="follow_back_to_top">回到顶部</string>
+    <string name="follow_back_to_top">回顶</string>
     <string name="follow_manual_refresh_hint">点击刷新以加载结果</string>
     <string name="follow_source_label">图源：%1$s</string>
     <string name="follow_source_choose">请选择</string>
@@ -34,6 +38,11 @@
     <string name="follow_import_result_title">导入结果</string>
     <string name="follow_ok">确定</string>
     <string name="follow_title">关注</string>
+    <string name="follow_filter_all">全部</string>
+    <string name="follow_filter_favorites">精选</string>
+    <string name="follow_favorites_empty">暂无精选关键词。</string>
+    <string name="follow_mark_favorite">标记为精选</string>
+    <string name="follow_unmark_favorite">取消精选</string>
     <string name="follow_settings">设置</string>
     <string name="follow_refresh">刷新</string>
     <string name="follow_add_import">添加 / 导入</string>

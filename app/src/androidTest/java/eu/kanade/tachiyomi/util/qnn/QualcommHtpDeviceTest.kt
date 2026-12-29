@@ -19,11 +19,20 @@ import java.util.zip.ZipFile
 @RunWith(AndroidJUnit4::class)
 class QualcommHtpDeviceTest {
     @Test
-    fun detectsArchitectureAndPackagesUnpreparedModels() {
+    fun detectsArchitectureAndPackagesMatchingModels() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val architecture = QualcommHtp.architecture()
+        val architecture = QualcommHtp.architecture(context)
 
         assertNotNull("No supported HTP architecture was detected", architecture)
+        if (eu.kanade.tachiyomi.BuildConfig.QNN_PRECOMPILED) {
+            val model = "realcugan-pro-x2-conservative"
+            val name = "$model.v$architecture.bin"
+            val size = context.assets.open("qnn-models/$name").use { it.readBytes().size }
+            assertTrue(size > 0)
+            assumeTrue("Device has no FP16 support", QnnModelContexts.detectFp16Support(context) != false)
+            assertEquals(size.toLong(), requireNotNull(QnnModelContexts.prepare(context, model)).length())
+            return
+        }
         context.assets.open("qnn-models/realesrgan-animevideov3-x2.dlc").use { input ->
             assertTrue(input.available() > 0)
         }
@@ -36,11 +45,17 @@ class QualcommHtpDeviceTest {
     fun packagesOnlyApprovedW8a8ModelsWithoutCalibration() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val names = context.assets.list("qnn-models").orEmpty()
-        assertEquals(listOf("realesrgan-animevideov3-x2-w8a8.dlc"), names.filter { it.endsWith("-w8a8.dlc") })
         val manifest =
             JSONObject(context.assets.open("qnn-models/manifest.json").bufferedReader().use { it.readText() })
-        assertEquals(16, manifest.length())
-        assertTrue(manifest.has("realesrgan-animevideov3-x2-w8a8"))
+        if (eu.kanade.tachiyomi.BuildConfig.QNN_PRECOMPILED) {
+            assertEquals(75, manifest.length())
+            assertEquals(manifest.keys().asSequence().map { "$it.bin" }.toSet(), names.toSet() - "manifest.json")
+            assertFalse(QnnModelContexts.supportsW8a8("realesrgan-animevideov3-x2"))
+        } else {
+            assertEquals(listOf("realesrgan-animevideov3-x2-w8a8.dlc"), names.filter { it.endsWith("-w8a8.dlc") })
+            assertEquals(16, manifest.length())
+            assertTrue(manifest.has("realesrgan-animevideov3-x2-w8a8"))
+        }
         assertTrue(context.assets.list("qnn-calibration").isNullOrEmpty())
         ZipFile(context.applicationInfo.sourceDir).use { apk ->
             assertFalse(apk.entries().asSequence().any { it.name.endsWith("/libQnnCpu.so") })
@@ -49,6 +64,7 @@ class QualcommHtpDeviceTest {
 
     @Test
     fun w8a8CompilesAndExecutesOnQualcommNpu() {
+        assumeTrue("W8A8 DLC required", QnnModelContexts.supportsW8a8("realesrgan-animevideov3-x2"))
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         assumeTrue("Physical Qualcomm HTP required", QualcommHtp.architecture(context) != null)
         val input = Bitmap.createBitmap(32, 48, Bitmap.Config.ARGB_8888).apply {
