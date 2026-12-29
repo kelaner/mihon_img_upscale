@@ -1,6 +1,23 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="follow_settings_title">Follow settings</string>
+    <string name="follow_display_settings">Display settings</string>
+    <string name="follow_refresh_settings">Refresh settings</string>
+    <string name="follow_data_management">Data management</string>
+    <string name="follow_source_setting">Source</string>
+    <string name="follow_sort_setting">Sort</string>
+    <string name="follow_direction_setting">Direction</string>
+    <string name="follow_cover_count_setting">Cover count</string>
+    <string name="follow_sort_date">Date followed</string>
+    <string name="follow_sort_name">Name</string>
+    <string name="follow_sort_direction">Direction: %1$s</string>
+    <string name="follow_sort_ascending">Ascending</string>
+    <string name="follow_sort_descending">Descending</string>
+    <string name="follow_auto_refresh">Automatically refresh visible items</string>
+    <string name="follow_clear_cache">Clear follow cache</string>
+    <string name="follow_clear_cache_confirmation">Clear cached follow search results?</string>
+    <string name="follow_back_to_top">Back to top</string>
+    <string name="follow_manual_refresh_hint">Refresh to load results</string>
     <string name="follow_source_label">Source: %1$s</string>
     <string name="follow_source_choose">Select a source</string>
     <string name="follow_sort_label">Sort: %1$s</string>

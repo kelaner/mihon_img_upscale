@@ -28,6 +28,7 @@ data class FollowState(
     val sourceId: Long? = null,
     val coverCount: Int = 3,
     val sortOrder: FollowSortOrder = FollowSortOrder.ADDED_DESC,
+    val autoRefresh: Boolean = true,
 )
 
 class FollowStore private constructor(context: Context) {
@@ -78,6 +79,9 @@ class FollowStore private constructor(context: Context) {
     @Synchronized
     fun setSortOrder(sortOrder: FollowSortOrder) = update(mutableState.value.copy(sortOrder = sortOrder))
 
+    @Synchronized
+    fun setAutoRefresh(autoRefresh: Boolean) = update(mutableState.value.copy(autoRefresh = autoRefresh))
+
     private fun update(value: FollowState) {
         val keywords = JSONArray()
         value.keywords.forEach { keyword ->
@@ -88,6 +92,7 @@ class FollowStore private constructor(context: Context) {
             .put("sourceId", value.sourceId ?: JSONObject.NULL)
             .put("coverCount", value.coverCount)
             .put("sortOrder", value.sortOrder.name)
+            .put("autoRefresh", value.autoRefresh)
         preferences.edit { putString(KEY, json.toString()) }
         mutableState.value = value
     }
@@ -104,6 +109,7 @@ class FollowStore private constructor(context: Context) {
             coverCount = json.optInt("coverCount", 3),
             sortOrder = FollowSortOrder.entries.firstOrNull { it.name == json.optString("sortOrder") }
                 ?: FollowSortOrder.ADDED_DESC,
+            autoRefresh = json.optBoolean("autoRefresh", true),
         )
     }.getOrDefault(FollowState())
 

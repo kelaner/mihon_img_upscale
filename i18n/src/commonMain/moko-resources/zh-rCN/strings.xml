@@ -1,6 +1,23 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="follow_settings_title">关注设置</string>
+    <string name="follow_display_settings">展示设置</string>
+    <string name="follow_refresh_settings">刷新设置</string>
+    <string name="follow_data_management">数据管理</string>
+    <string name="follow_source_setting">图源</string>
+    <string name="follow_sort_setting">排序</string>
+    <string name="follow_direction_setting">方向</string>
+    <string name="follow_cover_count_setting">封面数量</string>
+    <string name="follow_sort_date">关注时间</string>
+    <string name="follow_sort_name">名称</string>
+    <string name="follow_sort_direction">方向：%1$s</string>
+    <string name="follow_sort_ascending">升序</string>
+    <string name="follow_sort_descending">降序</string>
+    <string name="follow_auto_refresh">自动刷新可见条目</string>
+    <string name="follow_clear_cache">清除关注缓存</string>
+    <string name="follow_clear_cache_confirmation">确定清除关注搜索结果缓存吗？</string>
+    <string name="follow_back_to_top">回到顶部</string>
+    <string name="follow_manual_refresh_hint">点击刷新以加载结果</string>
     <string name="follow_source_label">图源：%1$s</string>
     <string name="follow_source_choose">请选择</string>
     <string name="follow_sort_label">排序：%1$s</string>
